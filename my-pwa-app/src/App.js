@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import "./App.css";
 
 // 비동기 작업 타임아웃 처리
@@ -15,7 +15,7 @@ const withTimeout = (promise, ms, message) => {
   ]).finally(() => clearTimeout(timer));
 };
 
-// 현재 알림 권한 확인
+// 알림 권한 확인
 const getNotificationPermission = () => {
   if (!("Notification" in window)) {
     return "unsupported";
@@ -26,14 +26,23 @@ const getNotificationPermission = () => {
 
 function App() {
   const [installPrompt, setInstallPrompt] = useState(null);
+
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
-  const [isSamsungBrowser, setIsSamsungBrowser] = useState(false);
+  const [isSamsungBrowser, setIsSamsungBrowser] =
+    useState(false);
+
   const [isStandalone, setIsStandalone] = useState(false);
+
+  // 설치 안내 팝업
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showChromeGuide, setShowChromeGuide] =
+    useState(false);
 
   // 알림 관련 상태
-  const [isNotifying, setIsNotifying] = useState(false);
+  const [activeAction, setActiveAction] = useState(null);
+
+  const isNotifying = activeAction !== null;
 
   const [notificationPermission, setNotificationPermission] =
     useState(getNotificationPermission);
@@ -41,10 +50,13 @@ function App() {
   const [notificationMessage, setNotificationMessage] =
     useState("");
 
+  // 권한 요청 중복 방지
+  const pendingPermissionRef = useRef(null);
+
   useEffect(() => {
-    // 1. 브라우저 및 OS 감지
     const userAgent = navigator.userAgent;
 
+    // 1. OS 및 브라우저 감지
     const ios =
       /iPhone|iPad|iPod/i.test(userAgent) ||
       (navigator.platform === "MacIntel" &&
@@ -59,7 +71,7 @@ function App() {
     setIsAndroid(android);
     setIsSamsungBrowser(samsungBrowser);
 
-    // 2. PWA 실행 모드 감지
+    // 2. PWA 실행 상태 확인
     const displayMode = window.matchMedia(
       "(display-mode: standalone)"
     );
@@ -75,24 +87,14 @@ function App() {
       getNotificationPermission()
     );
 
-    console.log("UserAgent:", userAgent);
-    console.log("iOS:", ios);
-    console.log("Android:", android);
-    console.log("삼성 브라우저:", samsungBrowser);
-    console.log("PWA 실행:", standalone);
-    console.log("HTTPS:", window.isSecureContext);
-    console.log(
-      "알림 권한:",
-      getNotificationPermission()
-    );
-
-    // 4. Android PWA 설치 이벤트
+    // 4. Android 설치 이벤트
     const handleBeforeInstallPrompt = (event) => {
       event.preventDefault();
+
       setInstallPrompt(event);
     };
 
-    // 5. PWA 설치 완료 이벤트
+    // 5. 설치 완료 이벤트
     const handleAppInstalled = () => {
       setInstallPrompt(null);
       setShowIOSGuide(false);
@@ -100,7 +102,7 @@ function App() {
       console.log("PWA 설치 완료");
     };
 
-    // 6. 실행 모드 변경 감지
+    // 6. PWA 실행 상태 변경
     const handleDisplayModeChange = () => {
       const standalone =
         displayMode.matches ||
@@ -113,8 +115,8 @@ function App() {
       }
     };
 
-    // 7. 알림 권한 변경 확인
-    const handleFocus = () => {
+    // 7. 알림 권한 갱신
+    const refreshPermission = () => {
       setNotificationPermission(
         getNotificationPermission()
       );
@@ -122,9 +124,7 @@ function App() {
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        setNotificationPermission(
-          getNotificationPermission()
-        );
+        refreshPermission();
       }
     };
 
@@ -138,7 +138,10 @@ function App() {
       handleAppInstalled
     );
 
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener(
+      "focus",
+      refreshPermission
+    );
 
     document.addEventListener(
       "visibilitychange",
@@ -151,13 +154,24 @@ function App() {
         handleDisplayModeChange
       );
     } else if (displayMode.addListener) {
-      displayMode.addListener(handleDisplayModeChange);
+      displayMode.addListener(
+        handleDisplayModeChange
+      );
     }
 
-    // 8. iOS 브라우저 접속 시 자동 팝업
+    // 8. iOS 자동 설치 안내
     if (ios && !standalone) {
       setShowIOSGuide(true);
     }
+
+    console.log("브라우저 환경:", {
+      userAgent,
+      ios,
+      android,
+      samsungBrowser,
+      standalone,
+      permission: getNotificationPermission(),
+    });
 
     return () => {
       window.removeEventListener(
@@ -170,7 +184,10 @@ function App() {
         handleAppInstalled
       );
 
-      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener(
+        "focus",
+        refreshPermission
+      );
 
       document.removeEventListener(
         "visibilitychange",
@@ -190,7 +207,67 @@ function App() {
     };
   }, []);
 
+  // ==========================================
+  // Chrome 실행
+  // ==========================================
+
+  const handleOpenChrome = () => {
+    const currentUrl = new URL(window.location.href);
+
+    const scheme =
+      currentUrl.protocol.replace(":", "");
+
+    const target =
+      currentUrl.host +
+      currentUrl.pathname +
+      currentUrl.search;
+
+    const fallback = encodeURIComponent(
+      "https://play.google.com/store/apps/details?id=com.android.chrome"
+    );
+
+    const intentUrl =
+      `intent://${target}` +
+      `#Intent;` +
+      `scheme=${scheme};` +
+      `package=com.android.chrome;` +
+      `action=android.intent.action.VIEW;` +
+      `S.browser_fallback_url=${fallback};` +
+      `end`;
+
+    console.log("Chrome Intent:", intentUrl);
+
+    // Android Chrome 실행 시도
+    window.location.href = intentUrl;
+  };
+
+  // ==========================================
+  // 사이트 주소 복사
+  // ==========================================
+
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        window.location.href
+      );
+
+      alert(
+        "주소가 복사되었습니다.\n" +
+        "Chrome을 실행하고 주소를 붙여넣어 주세요."
+      );
+
+    } catch (error) {
+      window.prompt(
+        "아래 주소를 복사한 후 Chrome에서 열어 주세요.",
+        window.location.href
+      );
+    }
+  };
+
+  // ==========================================
   // Android PWA 설치
+  // ==========================================
+
   const handleInstall = async () => {
     if (!installPrompt) return;
 
@@ -201,19 +278,23 @@ function App() {
         await installPrompt.userChoice;
 
       console.log("설치 결과:", outcome);
+
     } catch (error) {
       console.error("설치 오류:", error);
+
     } finally {
       setInstallPrompt(null);
     }
   };
 
+  // ==========================================
   // 알림 권한 요청
-  // 반드시 사용자의 버튼 클릭 이벤트에서 호출
+  // ==========================================
+
   const requestNotificationPermission = async () => {
     if (!window.isSecureContext) {
       throw new Error(
-        "알림 기능은 HTTPS 환경에서 사용할 수 있습니다."
+        "HTTPS 환경에서만 알림을 사용할 수 있습니다."
       );
     }
 
@@ -221,7 +302,7 @@ function App() {
       setNotificationPermission("unsupported");
 
       throw new Error(
-        "이 브라우저는 Notification API를 지원하지 않습니다."
+        "Notification API를 지원하지 않습니다."
       );
     }
 
@@ -231,16 +312,62 @@ function App() {
 
     setNotificationPermission(permission);
 
-    // 권한이 미설정 상태일 때만 요청
+    // 이미 허용된 상태
+    if (permission === "granted") {
+      return permission;
+    }
+
+    // 이미 차단된 상태
+    if (permission === "denied") {
+      throw new Error(
+        "알림 권한이 차단되었습니다.\n" +
+        "브라우저 및 앱 알림 설정을 확인해 주세요."
+      );
+    }
+
+    // 미설정 상태에서 권한 요청
     if (permission === "default") {
       setNotificationMessage(
-        "알림 권한 요청 중입니다. 권한 팝업을 확인해 주세요."
+        "알림 권한 요청 중입니다.\n" +
+        "권한 팝업을 확인해 주세요."
       );
 
+      // 기존 권한 요청이 끝나지 않았다면 중복 호출 방지
+      if (pendingPermissionRef.current) {
+        throw new Error(
+          "이전 알림 권한 요청이 아직 완료되지 않았습니다."
+        );
+      }
+
+      // 사용자 클릭 이벤트에서 직접 권한 요청
+      const permissionRequest =
+        Notification.requestPermission();
+
+      pendingPermissionRef.current =
+        permissionRequest;
+
+      const clearPending = () => {
+        pendingPermissionRef.current = null;
+
+        setNotificationPermission(
+          getNotificationPermission()
+        );
+      };
+
+      permissionRequest.then(
+        clearPending,
+        clearPending
+      );
+
+      // 삼성 인터넷은 진단 목적의 15초 제한 적용
+      const timeout = isSamsungBrowser
+        ? 15000
+        : 60000;
+
       permission = await withTimeout(
-        Notification.requestPermission(),
-        30000,
-        "알림 권한 요청에 30초 동안 응답이 없습니다."
+        permissionRequest,
+        timeout,
+        "알림 권한 요청 시간 초과"
       );
     }
 
@@ -248,98 +375,115 @@ function App() {
 
     console.log("권한 요청 후:", permission);
 
-    if (permission === "denied") {
-      throw new Error(
-        "알림 권한이 차단되어 있습니다.\n" +
-        "브라우저 사이트 권한 및 기기 앱 알림 설정을 확인해 주세요."
-      );
-    }
-
     if (permission !== "granted") {
       throw new Error(
-        "알림 권한이 허용되지 않았습니다."
+        `알림 권한이 허용되지 않았습니다. (${permission})`
       );
     }
 
     return permission;
   };
 
-  // 오류 정보 생성
-  const createErrorMessage = (step, error) => {
-    return [
+  // ==========================================
+  // 오류 메시지 처리
+  // ==========================================
+
+  const handleNotificationError = (
+    step,
+    error
+  ) => {
+    const permission =
+      getNotificationPermission();
+
+    setNotificationPermission(permission);
+
+    const message = [
       `실패 단계: ${step}`,
       `오류: ${error.message}`,
-      `알림 권한: ${getNotificationPermission()}`,
+      `알림 권한: ${permission}`,
       `Android: ${isAndroid}`,
-      `iOS: ${isIOS}`,
       `삼성 브라우저: ${isSamsungBrowser}`,
       `PWA 실행: ${isStandalone}`,
       `HTTPS: ${window.isSecureContext}`,
-      `Service Worker 지원: ${"serviceWorker" in navigator}`,
     ].join("\n");
+
+    setNotificationMessage(message);
+
+    console.error(message);
+
+    // 삼성 브라우저에서 권한 요청 실패 시
+    // Chrome 전환 안내 팝업 표시
+    if (
+      isAndroid &&
+      isSamsungBrowser &&
+      step === "알림 권한 요청" &&
+      permission !== "granted"
+    ) {
+      setShowChromeGuide(true);
+
+      return;
+    }
+
+    alert(message);
   };
 
-  // 알림 권한 요청만 테스트
+  // ==========================================
+  // 알림 권한 요청 버튼
+  // ==========================================
+
   const handlePermissionRequest = async () => {
     if (isNotifying) return;
 
-    setIsNotifying(true);
+    setActiveAction("permission");
     setNotificationMessage("");
 
     try {
-      const before = getNotificationPermission();
+      const before =
+        getNotificationPermission();
 
       const after =
         await requestNotificationPermission();
 
       const message = [
-        "알림 권한 요청 성공",
+        "알림 권한 확인 성공",
         `요청 전: ${before}`,
         `요청 후: ${after}`,
       ].join("\n");
 
-      console.log(message);
-
       setNotificationMessage(message);
 
-      alert(message);
+      console.log(message);
+
     } catch (error) {
-      const message = createErrorMessage(
+      handleNotificationError(
         "알림 권한 요청",
         error
       );
 
-      setNotificationPermission(
-        getNotificationPermission()
-      );
-
-      setNotificationMessage(message);
-
-      console.error(message);
-
-      alert(message);
     } finally {
-      setIsNotifying(false);
+      setActiveAction(null);
     }
   };
 
-  // PWA 시스템 알림 보내기
+  // ==========================================
+  // 시스템 알림 보내기
+  // ==========================================
+
   const handleNotification = async () => {
     if (isNotifying) return;
 
     let step = "초기화";
 
-    setIsNotifying(true);
+    setActiveAction("notification");
     setNotificationMessage("");
 
     try {
-      // 1. 알림 권한 요청
-      // 다른 비동기 작업보다 먼저 실행
+      // 1. 알림 권한 확인
       step = "알림 권한 요청";
 
       await requestNotificationPermission();
 
-      // 2. Service Worker 지원 여부 확인
+      // 2. Service Worker 지원 확인
       step = "Service Worker 지원 확인";
 
       if (!("serviceWorker" in navigator)) {
@@ -352,7 +496,7 @@ function App() {
       step = "Service Worker 등록 확인";
 
       setNotificationMessage(
-        "Service Worker 등록 상태 확인 중..."
+        "Service Worker 확인 중..."
       );
 
       const existing = await withTimeout(
@@ -367,17 +511,8 @@ function App() {
         );
       }
 
-      console.log(
-        "Service Worker 등록 정보:",
-        existing
-      );
-
       // 4. Service Worker 활성화 대기
       step = "Service Worker 활성화";
-
-      setNotificationMessage(
-        "Service Worker 활성화 대기 중..."
-      );
 
       const registration = await withTimeout(
         navigator.serviceWorker.ready,
@@ -391,19 +526,13 @@ function App() {
         );
       }
 
-      console.log(
-        "Service Worker 상태:",
-        registration.active.state
-      );
-
-      // 5. 시스템 알림 전송
+      // 5. 시스템 알림 보내기
       step = "시스템 알림 전송";
 
       setNotificationMessage(
         "시스템 알림 전송 중..."
       );
 
-      // 브라우저 호환성 확인을 위해 최소 옵션 사용
       await withTimeout(
         registration.showNotification(
           "주문이 완료되었습니다! ☕",
@@ -412,46 +541,51 @@ function App() {
               "주문하신 음료가 준비되었습니다. " +
               "카운터에서 수령해 주세요.",
 
+            icon:
+              `${process.env.PUBLIC_URL}/logo192.png`,
+
+            badge:
+              `${process.env.PUBLIC_URL}/logo192.png`,
+
             tag: `order-complete-${Date.now()}`,
+
+            silent: false,
+
+            vibrate: [300, 150, 300, 150, 300],
+
+            data: {
+              url: window.location.href,
+              timestamp: Date.now(),
+            },
           }
         ),
         10000,
         "시스템 알림 전송 시간 초과"
       );
 
-      // 6. 알림 API 호출 성공
       setNotificationMessage(
-        "알림 API 호출 성공! 기기의 알림창을 확인해 주세요."
+        "알림 API 호출 성공!\n" +
+        "기기의 알림창을 확인해 주세요."
       );
 
       console.log("알림 API 호출 성공");
 
     } catch (error) {
-      console.error("알림 전송 실패:", error);
-
-      setNotificationPermission(
-        getNotificationPermission()
-      );
-
-      const message = createErrorMessage(
-        step,
-        error
-      );
-
-      setNotificationMessage(message);
-
-      alert(message);
+      handleNotificationError(step, error);
 
     } finally {
-      setIsNotifying(false);
+      setActiveAction(null);
     }
   };
 
-  // 브라우저 및 Service Worker 상태 확인
+  // ==========================================
+  // 브라우저 및 환경 정보 확인
+  // ==========================================
+
   const handleEnvironmentCheck = async () => {
     if (isNotifying) return;
 
-    setIsNotifying(true);
+    setActiveAction("environment");
 
     let serviceWorkerStatus = "미지원";
     let serviceWorkerScope = "-";
@@ -467,35 +601,32 @@ function App() {
         );
 
         if (registration) {
-          serviceWorkerScope = registration.scope;
+          serviceWorkerScope =
+            registration.scope;
 
-          if (registration.active) {
-            serviceWorkerStatus =
-              registration.active.state;
-          } else if (registration.installing) {
-            serviceWorkerStatus =
-              registration.installing.state;
-          } else if (registration.waiting) {
-            serviceWorkerStatus =
-              registration.waiting.state;
-          } else {
-            serviceWorkerStatus = "비활성화";
-          }
+          serviceWorkerStatus =
+            registration.active?.state ||
+            registration.installing?.state ||
+            registration.waiting?.state ||
+            "비활성화";
         }
       }
 
       const message = [
-        "환경 정보",
+        "브라우저 환경 정보",
         "",
         `Android: ${isAndroid}`,
         `iOS: ${isIOS}`,
         `삼성 브라우저: ${isSamsungBrowser}`,
         `PWA 실행: ${isStandalone}`,
         `HTTPS: ${window.isSecureContext}`,
+        "",
         `Notification API: ${"Notification" in window}`,
         `알림 권한: ${getNotificationPermission()}`,
+        `권한 요청 대기: ${!!pendingPermissionRef.current}`,
         `Push API: ${"PushManager" in window}`,
         `Vibration API: ${"vibrate" in navigator}`,
+        "",
         `Service Worker: ${serviceWorkerStatus}`,
         `Service Worker Scope: ${serviceWorkerScope}`,
         `Service Worker Controller: ${
@@ -510,14 +641,13 @@ function App() {
 
       console.log(message);
 
-      alert(message);
-
     } catch (error) {
-      setNotificationMessage(error.message);
+      setNotificationMessage(
+        `환경 확인 실패: ${error.message}`
+      );
 
-      alert(error.message);
     } finally {
-      setIsNotifying(false);
+      setActiveAction(null);
     }
   };
 
@@ -525,15 +655,14 @@ function App() {
     <div className="app-container">
       <h1>React PWA Test</h1>
 
-      {/* 배포 버전 확인 */}
+      {/* 배포 버전 */}
       <p
         style={{
           fontSize: "12px",
           opacity: 0.6,
-          textAlign: "center",
         }}
       >
-        Notification Test v2.0
+        Notification Test v3.0
       </p>
 
       {/* PWA 실행 상태 */}
@@ -552,10 +681,7 @@ function App() {
       </div>
 
       {/* 브라우저 정보 */}
-      <div
-        className="status-card"
-        style={{ marginTop: "10px" }}
-      >
+      <div className="status-card">
         <span>
           {isSamsungBrowser
             ? "Samsung Internet"
@@ -567,11 +693,48 @@ function App() {
         </span>
       </div>
 
-      {/* PWA 알림 기능 */}
+      {/* 삼성 브라우저 안내 */}
+      {isAndroid && isSamsungBrowser && (
+        <div
+          style={{
+            padding: "16px",
+            marginBottom: "20px",
+            background: "rgba(245,158,11,0.12)",
+            border: "1px solid rgba(245,158,11,0.4)",
+            borderRadius: "14px",
+          }}
+        >
+          <strong
+            style={{
+              color: "#f59e0b",
+              fontSize: "15px",
+            }}
+          >
+            ⚠️ 삼성 브라우저 알림 호환성 안내
+          </strong>
+
+          <p
+            className="notification-description"
+            style={{ margin: "12px 0" }}
+          >
+            일부 삼성 브라우저 환경에서는 PWA의
+            알림 권한 요청이 정상적으로 처리되지
+            않을 수 있습니다.
+          </p>
+
+          <button
+            className="notification-button"
+            onClick={() => setShowChromeGuide(true)}
+          >
+            Chrome으로 이용하기
+          </button>
+        </div>
+      )}
+
+      {/* 알림 기능 */}
       {(!isIOS || isStandalone) && (
         <div className="notification-container">
 
-          {/* 알림 권한 상태 */}
           <div className="notification-status">
             <span>알림 권한 상태</span>
 
@@ -588,37 +751,37 @@ function App() {
             </span>
           </div>
 
-          {/* 알림 권한 요청 버튼 */}
+          {/* 알림 권한 요청 */}
           <button
             className="notification-button"
             onClick={handlePermissionRequest}
             disabled={isNotifying}
           >
-            {isNotifying
-              ? "처리 중..."
+            {activeAction === "permission"
+              ? "권한 요청 중..."
               : "🔐 알림 권한 요청"}
           </button>
 
-          {/* 시스템 알림 테스트 버튼 */}
+          {/* 알림 전송 */}
           <button
             className="notification-button"
             onClick={handleNotification}
             disabled={isNotifying}
-            style={{ marginTop: "10px" }}
           >
-            {isNotifying
-              ? "처리 중..."
+            {activeAction === "notification"
+              ? "알림 전송 중..."
               : "🔔 알림 보내기"}
           </button>
 
-          {/* 환경 정보 확인 버튼 */}
+          {/* 환경 정보 */}
           <button
             className="notification-button"
             onClick={handleEnvironmentCheck}
             disabled={isNotifying}
-            style={{ marginTop: "10px" }}
           >
-            🔍 브라우저 및 환경 확인
+            {activeAction === "environment"
+              ? "환경 확인 중..."
+              : "🔍 브라우저 및 환경 확인"}
           </button>
 
           <p className="notification-description">
@@ -626,50 +789,20 @@ function App() {
             전송해 주세요.
           </p>
 
-          {/* 알림 권한 차단 안내 */}
-          {notificationPermission === "denied" && (
-            <p
-              className="notification-description"
-              style={{
-                color: "#ef4444",
-                whiteSpace: "pre-wrap",
-              }}
-            >
-              {isSamsungBrowser
-                ? "삼성 브라우저의 사이트 알림 권한과 기기의 앱 알림 설정을 확인해 주세요."
-                : "브라우저 및 기기 설정에서 알림 권한을 허용해 주세요."}
-            </p>
-          )}
-
-          {/* 삼성 브라우저 안내 */}
-          {isSamsungBrowser && (
-            <p
-              className="notification-description"
-              style={{
-                color: "#f59e0b",
-                fontSize: "13px",
-              }}
-            >
-              삼성 브라우저에서 알림 권한 요청이
-              완료되지 않는 경우 일반 브라우저
-              모드에서도 테스트해 주세요.
-            </p>
-          )}
-
-          {/* 알림 및 디버그 메시지 */}
+          {/* 디버그 결과 */}
           {notificationMessage && (
             <div
               role="status"
               style={{
-                marginTop: "15px",
                 padding: "15px",
-                backgroundColor: "rgba(128,128,128,0.15)",
-                borderRadius: "10px",
-                fontSize: "13px",
+                backgroundColor:
+                  "rgba(128,128,128,0.15)",
+                borderRadius: "12px",
                 textAlign: "left",
+                fontSize: "13px",
                 whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",
-                lineHeight: "1.6",
+                lineHeight: "1.7",
               }}
             >
               {notificationMessage}
@@ -678,7 +811,7 @@ function App() {
         </div>
       )}
 
-      {/* Android 설치 버튼 */}
+      {/* Android PWA 설치 */}
       {!isStandalone &&
         !isIOS &&
         installPrompt && (
@@ -690,7 +823,7 @@ function App() {
           </button>
         )}
 
-      {/* iOS 설치 안내 버튼 */}
+      {/* iOS 설치 버튼 */}
       {!isStandalone && isIOS && (
         <button
           className="install-button"
@@ -700,7 +833,128 @@ function App() {
         </button>
       )}
 
-      {/* iOS 설치 안내 팝업 */}
+      {/* ==================================
+          Chrome 전환 안내 팝업
+          ================================== */}
+
+      {showChromeGuide && (
+        <div
+          className="ios-overlay"
+          onClick={() => setShowChromeGuide(false)}
+        >
+          <div
+            className="ios-install-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chrome-guide-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sheet-handle" />
+
+            {/* Chrome 안내 아이콘 */}
+            <div
+              style={{
+                fontSize: "52px",
+                marginBottom: "16px",
+                textAlign: "center",
+              }}
+            >
+              🌐
+            </div>
+
+            <h2
+              className="sheet-title"
+              id="chrome-guide-title"
+            >
+              Chrome 브라우저 이용 안내
+            </h2>
+
+            <p className="sheet-description">
+              삼성 브라우저에서는 일부 환경에서
+              알림 기능이 정상적으로 작동하지
+              않을 수 있습니다.
+              <br />
+              <br />
+              주문 완료 알림을 테스트하려면
+              Chrome 브라우저를 이용해 주세요.
+            </p>
+
+            <div className="install-steps">
+              <div className="install-step">
+                <span className="step-number">1</span>
+
+                <div className="step-content">
+                  <strong>Chrome으로 열기</strong>
+
+                  <small>
+                    아래 버튼을 눌러 Chrome을
+                    실행해 주세요.
+                  </small>
+                </div>
+              </div>
+
+              <div className="install-step">
+                <span className="step-number">2</span>
+
+                <div className="step-content">
+                  <strong>알림 권한 허용</strong>
+
+                  <small>
+                    알림 권한 요청 버튼을 누른 후
+                    알림을 허용해 주세요.
+                  </small>
+                </div>
+              </div>
+
+              <div className="install-step">
+                <span className="step-number">3</span>
+
+                <div className="step-content">
+                  <strong>앱 설치하기</strong>
+
+                  <small>
+                    알림이 정상적으로 작동하면
+                    Chrome에서 앱을 설치해 주세요.
+                  </small>
+                </div>
+              </div>
+            </div>
+
+            <button
+              className="install-button"
+              onClick={handleOpenChrome}
+            >
+              Chrome으로 열기
+            </button>
+
+            <button
+              className="close-button"
+              style={{ marginTop: "10px" }}
+              onClick={handleCopyUrl}
+            >
+              📋 사이트 주소 복사
+            </button>
+
+            <p className="install-notice">
+              Chrome이 자동으로 열리지 않는다면
+              사이트 주소를 복사한 후 Chrome에서
+              직접 접속해 주세요.
+            </p>
+
+            <button
+              className="close-button"
+              onClick={() => setShowChromeGuide(false)}
+            >
+              현재 브라우저 계속 사용하기
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================
+          iOS 설치 안내 팝업
+          ================================== */}
+
       {isIOS && showIOSGuide && !isStandalone && (
         <div
           className="ios-overlay"
@@ -738,14 +992,10 @@ function App() {
 
               {/* STEP 1 */}
               <div className="install-step">
-                <span className="step-number">
-                  1
-                </span>
+                <span className="step-number">1</span>
 
                 <div className="step-content">
-                  <strong>
-                    공유 버튼 누르기
-                  </strong>
+                  <strong>공유 버튼 누르기</strong>
 
                   <small>
                     Safari 브라우저의 공유 버튼을
@@ -764,23 +1014,17 @@ function App() {
                   aria-hidden="true"
                 >
                   <path d="M12 16V2" />
-
                   <path d="M7 7l5-5 5 5" />
-
                   <path d="M7 10H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2" />
                 </svg>
               </div>
 
               {/* STEP 2 */}
               <div className="install-step">
-                <span className="step-number">
-                  2
-                </span>
+                <span className="step-number">2</span>
 
                 <div className="step-content">
-                  <strong>
-                    홈 화면에 추가
-                  </strong>
+                  <strong>홈 화면에 추가</strong>
 
                   <small>
                     공유 메뉴에서 해당 항목을
@@ -812,14 +1056,10 @@ function App() {
 
               {/* STEP 3 */}
               <div className="install-step">
-                <span className="step-number">
-                  3
-                </span>
+                <span className="step-number">3</span>
 
                 <div className="step-content">
-                  <strong>
-                    추가 버튼 누르기
-                  </strong>
+                  <strong>추가 버튼 누르기</strong>
 
                   <small>
                     웹 앱으로 열기 옵션이 있다면
@@ -843,8 +1083,7 @@ function App() {
             </div>
 
             <p className="install-notice">
-              Safari 브라우저의 공유 버튼을
-              눌러주세요.
+              Safari 브라우저의 공유 버튼을 눌러주세요.
               <br />
               공유 버튼이 보이지 않으면
               더 보기 메뉴를 확인해 주세요.
