@@ -11,6 +11,7 @@ function App() {
   const [isNotifying, setIsNotifying] = useState(false);
   const [notificationPermission, setNotificationPermission] =
     useState("default");
+  const [notificationMessage, setNotificationMessage] = useState("");
 
   useEffect(() => {
     // 1. iOS 감지
@@ -129,89 +130,89 @@ function App() {
     }
   };
 
-  // PWA 알림 보내기
+  // PWA 알림 보내기 (Android 브라우저 / PWA, iOS PWA)
   const handleNotification = async () => {
     if (isNotifying) return;
 
-    // HTTPS 환경 확인
     if (!window.isSecureContext) {
-      alert("알림 기능은 HTTPS 환경에서 사용할 수 있습니다.");
+      alert("알림은 HTTPS 환경에서 사용할 수 있습니다.");
       return;
     }
 
-    // Notification API 지원 여부 확인
     if (!("Notification" in window)) {
-      alert("알림을 지원하지 않는 환경입니다.");
-      return;
-    }
-
-    // Service Worker 지원 여부 확인
-    if (!("serviceWorker" in navigator)) {
-      alert("Service Worker를 지원하지 않는 환경입니다.");
+      alert("이 브라우저는 알림을 지원하지 않습니다.");
       return;
     }
 
     setIsNotifying(true);
+    setNotificationMessage("");
+    let timer;
 
     try {
-      // 1. 알림 권한 확인
       let permission = Notification.permission;
+      console.log("요청 전 알림 권한:", permission);
 
-      // 2. 알림 권한 요청
+      // 사용자 클릭 직후 권한 요청 (다른 비동기 작업보다 먼저)
       if (permission === "default") {
         permission = await Notification.requestPermission();
       }
 
       setNotificationPermission(permission);
+      console.log("요청 후 알림 권한:", permission);
 
-      // 3. 알림 권한 검증
-      if (permission !== "granted") {
+      if (permission === "denied") {
         alert(
-          "알림 권한이 허용되지 않았습니다.\n" +
-          "기기 설정에서 알림 권한을 허용해 주세요."
+          "알림이 차단되어 있습니다.\n" +
+          "브라우저 사이트 권한 및 기기 앱 알림 설정에서 허용해 주세요."
         );
-
         return;
       }
 
-      // 4. Service Worker 확인
-      const registration =
-        await navigator.serviceWorker.getRegistration();
-
-      if (!registration || !registration.active) {
-        alert("Service Worker가 활성화되지 않았습니다.");
+      if (permission !== "granted") {
+        alert("알림 권한이 아직 허용되지 않았습니다. 다시 시도해 주세요.");
         return;
       }
 
-      // 5. 시스템 알림 전송
-      await registration.showNotification(
-        "주문이 완료되었습니다! ☕",
-        {
-          body: "주문하신 음료가 준비되었습니다. 카운터에서 수령해 주세요.",
+      if (!("serviceWorker" in navigator)) {
+        throw new Error("Service Worker를 지원하지 않습니다.");
+      }
 
-          icon: `${process.env.PUBLIC_URL}/logo192.png`,
+      const existing = await navigator.serviceWorker.getRegistration();
+      if (!existing) {
+        throw new Error("Service Worker가 등록되지 않았습니다.");
+      }
 
-          badge: `${process.env.PUBLIC_URL}/logo192.png`,
+      // 활성화 대기 (ready가 무한 대기하지 않도록 제한)
+      const registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error("Service Worker 활성화 대기 시간 초과"));
+          }, 8000);
+        }),
+      ]);
 
-          tag: "order-complete",
+      await registration.showNotification("주문이 완료되었습니다! ☕", {
+        body: "주문하신 음료가 준비되었습니다. 카운터에서 수령해 주세요.",
+        icon: `${process.env.PUBLIC_URL}/logo192.png`,
+        badge: `${process.env.PUBLIC_URL}/logo192.png`,
+        tag: `order-complete-${Date.now()}`,
+        silent: false,
+        vibrate: [300, 150, 300, 150, 300],
+        data: {
+          url: window.location.href,
+          timestamp: Date.now(),
+        },
+      });
 
-          silent: false,
-
-          vibrate: [300, 150, 300, 150, 300],
-
-          data: {
-            url: window.location.href,
-            timestamp: Date.now(),
-          },
-        }
-      );
-
-      console.log("알림 전송 성공");
+      setNotificationMessage("알림 API 호출 성공. 기기의 알림창을 확인해 주세요.");
+      console.log("알림 API 호출 성공");
     } catch (error) {
       console.error("알림 전송 실패:", error);
-
+      setNotificationMessage(`알림 전송 실패: ${error.message}`);
       alert(`알림 전송 실패: ${error.message}`);
     } finally {
+      clearTimeout(timer);
       setIsNotifying(false);
     }
   };
@@ -236,7 +237,7 @@ function App() {
       </div>
 
       {/* PWA 알림 기능 */}
-      {isStandalone && (
+      {(!isIOS || isStandalone) && (
         <div className="notification-container">
           <div className="notification-status">
             <span>알림 권한 상태</span>
@@ -259,12 +260,19 @@ function App() {
           >
             {isNotifying
               ? "알림 전송 중..."
+              : notificationPermission === "default"
+              ? "🔔 알림 권한 요청 및 테스트"
               : "🔔 알림 보내기"}
           </button>
 
           <p className="notification-description">
-            버튼을 누르면 주문 완료 테스트 알림이 전송됩니다.
+            버튼을 누르면 필요한 경우 권한을 요청하고 테스트 알림을 전송합니다.
           </p>
+          {notificationMessage && (
+            <p role="status" className="notification-description">
+              {notificationMessage}
+            </p>
+          )}
         </div>
       )}
 
