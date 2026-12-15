@@ -7,6 +7,11 @@ function App() {
   const [isStandalone, setIsStandalone] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
+  // 알림 관련 상태
+  const [isNotifying, setIsNotifying] = useState(false);
+  const [notificationPermission, setNotificationPermission] =
+    useState("default");
+
   useEffect(() => {
     // 1. iOS 감지
     const ios =
@@ -26,13 +31,18 @@ function App() {
     setIsIOS(ios);
     setIsStandalone(standalone);
 
-    // 3. Android PWA 설치 이벤트
+    // 3. 알림 권한 확인
+    if ("Notification" in window) {
+      setNotificationPermission(Notification.permission);
+    }
+
+    // 4. Android PWA 설치 이벤트
     const handleBeforeInstallPrompt = (event) => {
       event.preventDefault();
       setInstallPrompt(event);
     };
 
-    // 4. PWA 설치 완료 이벤트
+    // 5. PWA 설치 완료 이벤트
     const handleAppInstalled = () => {
       setInstallPrompt(null);
       setShowIOSGuide(false);
@@ -40,7 +50,7 @@ function App() {
       console.log("PWA 설치 완료");
     };
 
-    // 5. 실행 모드 변경 감지
+    // 6. 실행 모드 변경 감지
     const handleDisplayModeChange = () => {
       const standalone =
         displayMode.matches ||
@@ -50,6 +60,13 @@ function App() {
 
       if (standalone) {
         setShowIOSGuide(false);
+      }
+    };
+
+    // 7. 알림 권한 변경 확인
+    const handleFocus = () => {
+      if ("Notification" in window) {
+        setNotificationPermission(Notification.permission);
       }
     };
 
@@ -63,12 +80,14 @@ function App() {
       handleAppInstalled
     );
 
+    window.addEventListener("focus", handleFocus);
+
     displayMode.addEventListener(
       "change",
       handleDisplayModeChange
     );
 
-    // 6. iOS 브라우저 접속 시 자동 팝업
+    // 8. iOS 브라우저 접속 시 자동 팝업
     if (ios && !standalone) {
       setShowIOSGuide(true);
     }
@@ -83,6 +102,8 @@ function App() {
         "appinstalled",
         handleAppInstalled
       );
+
+      window.removeEventListener("focus", handleFocus);
 
       displayMode.removeEventListener(
         "change",
@@ -108,10 +129,98 @@ function App() {
     }
   };
 
+  // PWA 알림 보내기
+  const handleNotification = async () => {
+    if (isNotifying) return;
+
+    // HTTPS 환경 확인
+    if (!window.isSecureContext) {
+      alert("알림 기능은 HTTPS 환경에서 사용할 수 있습니다.");
+      return;
+    }
+
+    // Notification API 지원 여부 확인
+    if (!("Notification" in window)) {
+      alert("알림을 지원하지 않는 환경입니다.");
+      return;
+    }
+
+    // Service Worker 지원 여부 확인
+    if (!("serviceWorker" in navigator)) {
+      alert("Service Worker를 지원하지 않는 환경입니다.");
+      return;
+    }
+
+    setIsNotifying(true);
+
+    try {
+      // 1. 알림 권한 확인
+      let permission = Notification.permission;
+
+      // 2. 알림 권한 요청
+      if (permission === "default") {
+        permission = await Notification.requestPermission();
+      }
+
+      setNotificationPermission(permission);
+
+      // 3. 알림 권한 검증
+      if (permission !== "granted") {
+        alert(
+          "알림 권한이 허용되지 않았습니다.\n" +
+          "기기 설정에서 알림 권한을 허용해 주세요."
+        );
+
+        return;
+      }
+
+      // 4. Service Worker 확인
+      const registration =
+        await navigator.serviceWorker.getRegistration();
+
+      if (!registration || !registration.active) {
+        alert("Service Worker가 활성화되지 않았습니다.");
+        return;
+      }
+
+      // 5. 시스템 알림 전송
+      await registration.showNotification(
+        "주문이 완료되었습니다! ☕",
+        {
+          body: "주문하신 음료가 준비되었습니다. 카운터에서 수령해 주세요.",
+
+          icon: `${process.env.PUBLIC_URL}/logo192.png`,
+
+          badge: `${process.env.PUBLIC_URL}/logo192.png`,
+
+          tag: "order-complete",
+
+          silent: false,
+
+          vibrate: [300, 150, 300, 150, 300],
+
+          data: {
+            url: window.location.href,
+            timestamp: Date.now(),
+          },
+        }
+      );
+
+      console.log("알림 전송 성공");
+    } catch (error) {
+      console.error("알림 전송 실패:", error);
+
+      alert(`알림 전송 실패: ${error.message}`);
+    } finally {
+      setIsNotifying(false);
+    }
+  };
+
   return (
     <div className="app-container">
       <h1>React PWA Test</h1>
 
+      {/* PWA 실행 상태 */}
       <div className="status-card">
         <span
           className={`status-dot ${
@@ -125,6 +234,39 @@ function App() {
             : "브라우저로 실행 중"}
         </span>
       </div>
+
+      {/* PWA 알림 기능 */}
+      {isStandalone && (
+        <div className="notification-container">
+          <div className="notification-status">
+            <span>알림 권한 상태</span>
+
+            <span
+              className={`permission-badge ${notificationPermission}`}
+            >
+              {notificationPermission === "granted"
+                ? "허용됨"
+                : notificationPermission === "denied"
+                ? "차단됨"
+                : "미설정"}
+            </span>
+          </div>
+
+          <button
+            className="notification-button"
+            onClick={handleNotification}
+            disabled={isNotifying}
+          >
+            {isNotifying
+              ? "알림 전송 중..."
+              : "🔔 알림 보내기"}
+          </button>
+
+          <p className="notification-description">
+            버튼을 누르면 주문 완료 테스트 알림이 전송됩니다.
+          </p>
+        </div>
+      )}
 
       {/* Android 설치 버튼 */}
       {!isStandalone && !isIOS && installPrompt && (
@@ -187,6 +329,7 @@ function App() {
 
                 <div className="step-content">
                   <strong>공유 버튼 누르기</strong>
+
                   <small>
                     Safari 브라우저의 공유 버튼을 눌러주세요.
                   </small>
@@ -214,6 +357,7 @@ function App() {
 
                 <div className="step-content">
                   <strong>홈 화면에 추가</strong>
+
                   <small>
                     공유 메뉴에서 해당 항목을 선택하세요.
                   </small>
@@ -236,6 +380,7 @@ function App() {
                     height="18"
                     rx="4"
                   />
+
                   <path d="M12 7v10M7 12h10" />
                 </svg>
               </div>
@@ -246,6 +391,7 @@ function App() {
 
                 <div className="step-content">
                   <strong>추가 버튼 누르기</strong>
+
                   <small>
                     웹 앱으로 열기 옵션이 있다면 활성화하세요.
                   </small>
