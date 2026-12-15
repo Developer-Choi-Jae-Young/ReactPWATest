@@ -242,20 +242,6 @@ button {
   color: #007aff;
 }
 
-/* 공유 버튼 */
-
-.share-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.share-icon {
-  width: 22px;
-  height: 22px;
-}
-
 /* 추가 안내 */
 
 .install-notice {

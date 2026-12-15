@@ -6,8 +6,6 @@ function App() {
   const [isIOS, setIsIOS] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const [canShare, setCanShare] = useState(false);
-  const [isSharing, setIsSharing] = useState(false);
 
   useEffect(() => {
     // 1. iOS 감지
@@ -27,7 +25,6 @@ function App() {
 
     setIsIOS(ios);
     setIsStandalone(standalone);
-    setCanShare(typeof navigator.share === "function");
 
     // 3. Android PWA 설치 이벤트
     const handleBeforeInstallPrompt = (event) => {
@@ -111,29 +108,6 @@ function App() {
     }
   };
 
-  // iOS 네이티브 공유 팝업 호출
-  const handleIOSInstall = async () => {
-    if (!canShare || isSharing) {
-      return;
-    }
-
-    try {
-      setIsSharing(true);
-
-      await navigator.share({
-        url: window.location.href,
-      });
-
-      console.log("공유 요청 완료");
-    } catch (error) {
-      if (error.name !== "AbortError") {
-        console.error("공유 실패:", error);
-      }
-    } finally {
-      setIsSharing(false);
-    }
-  };
-
   return (
     <div className="app-container">
       <h1>React PWA Test</h1>
@@ -212,8 +186,10 @@ function App() {
                 <span className="step-number">1</span>
 
                 <div className="step-content">
-                  <strong>공유 메뉴 열기</strong>
-                  <small>Safari의 공유 버튼을 눌러주세요.</small>
+                  <strong>공유 버튼 누르기</strong>
+                  <small>
+                    Safari 브라우저의 공유 버튼을 눌러주세요.
+                  </small>
                 </div>
 
                 <svg
@@ -238,7 +214,9 @@ function App() {
 
                 <div className="step-content">
                   <strong>홈 화면에 추가</strong>
-                  <small>공유 메뉴에서 해당 항목을 선택하세요.</small>
+                  <small>
+                    공유 메뉴에서 해당 항목을 선택하세요.
+                  </small>
                 </div>
 
                 <svg
@@ -248,9 +226,16 @@ function App() {
                   stroke="currentColor"
                   strokeWidth="1.8"
                   strokeLinecap="round"
+                  strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <rect x="3" y="3" width="18" height="18" rx="4" />
+                  <rect
+                    x="3"
+                    y="3"
+                    width="18"
+                    height="18"
+                    rx="4"
+                  />
                   <path d="M12 7v10M7 12h10" />
                 </svg>
               </div>
@@ -281,38 +266,10 @@ function App() {
               </div>
             </div>
 
-            {/* 네이티브 공유창 호출 */}
-            {canShare && (
-              <button
-                className="install-button share-button"
-                onClick={handleIOSInstall}
-                disabled={isSharing}
-              >
-                <svg
-                  className="share-icon"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 16V2" />
-                  <path d="M7 7l5-5 5 5" />
-                  <path d="M7 10H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2" />
-                </svg>
-
-                {isSharing
-                  ? "공유 메뉴 실행 중..."
-                  : "공유 메뉴 열기"}
-              </button>
-            )}
-
             <p className="install-notice">
-              홈 화면에 추가 항목이 보이지 않는다면
+              Safari 브라우저의 공유 버튼을 눌러주세요.
               <br />
-              Safari 브라우저 자체의 공유 버튼을 이용해 주세요.
+              공유 버튼이 보이지 않으면 더 보기 메뉴를 확인해 주세요.
             </p>
 
             <button
