@@ -1,8 +1,17 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useRef,
+  useState,
+  useCallback,
+} from "react";
+
 import "./App.css";
 
 const VIBRATION_DURATION = 3000;
 const VIBRATION_INTERVAL = 4000;
+
+const CHROME_STORE_URL =
+  "https://play.google.com/store/apps/details?id=com.android.chrome";
 
 // 비동기 타임아웃 처리
 const withTimeout = (promise, ms, message) => {
@@ -30,12 +39,16 @@ function App() {
 
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
-  const [isSamsungBrowser, setIsSamsungBrowser] = useState(false);
+  const [isSamsungBrowser, setIsSamsungBrowser] =
+    useState(false);
+
   const [isStandalone, setIsStandalone] = useState(false);
 
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-  const [showChromeGuide, setShowChromeGuide] = useState(false);
+  const [showChromeGuide, setShowChromeGuide] =
+    useState(false);
 
+  // 알림 관련 상태
   const [activeAction, setActiveAction] = useState(null);
 
   const [notificationPermission, setNotificationPermission] =
@@ -57,9 +70,10 @@ function App() {
 
   // ==========================================
   // 반복 진동 타이머 제거
+  // useCallback 적용
   // ==========================================
 
-  const clearVibrationTimer = () => {
+  const clearVibrationTimer = useCallback(() => {
     if (vibrationTimerRef.current !== null) {
       clearInterval(vibrationTimerRef.current);
       vibrationTimerRef.current = null;
@@ -68,24 +82,34 @@ function App() {
     if ("vibrate" in navigator) {
       navigator.vibrate(0);
     }
-  };
+  }, []);
 
   // ==========================================
   // 반복 진동 실행
+  // useCallback 적용
   // ==========================================
 
-  const runVibration = () => {
+  const runVibration = useCallback(() => {
     if (!vibrationActiveRef.current) return;
 
     if (document.visibilityState !== "visible") return;
 
+    if (!("vibrate" in navigator)) {
+      vibrationActiveRef.current = false;
+      setIsVibrating(false);
+      return;
+    }
+
     clearVibrationTimer();
 
     // 최초 3초 진동
-    const success = navigator.vibrate(VIBRATION_DURATION);
+    const success = navigator.vibrate(
+      VIBRATION_DURATION
+    );
 
     if (!success) {
       vibrationActiveRef.current = false;
+
       setIsVibrating(false);
 
       setNotificationMessage(
@@ -95,17 +119,32 @@ function App() {
       return;
     }
 
-    // 4초마다 3초씩 진동
-    // 3초 진동 + 1초 정지
+    // 4초마다 3초 진동
+    // 3초 진동 + 1초 정지 반복
     vibrationTimerRef.current = setInterval(() => {
       if (
         vibrationActiveRef.current &&
         document.visibilityState === "visible"
       ) {
-        navigator.vibrate(VIBRATION_DURATION);
+        const success = navigator.vibrate(
+          VIBRATION_DURATION
+        );
+
+        if (!success) {
+          vibrationActiveRef.current = false;
+
+          clearVibrationTimer();
+
+          setIsVibrating(false);
+
+          setNotificationMessage(
+            "브라우저에서 반복 진동이 중단되었습니다."
+          );
+        }
       }
     }, VIBRATION_INTERVAL);
-  };
+
+  }, [clearVibrationTimer]);
 
   // ==========================================
   // 진동 시작
@@ -116,6 +155,7 @@ function App() {
       setNotificationMessage(
         "반복 진동은 Android에서만 지원합니다."
       );
+
       return;
     }
 
@@ -123,6 +163,7 @@ function App() {
       setNotificationMessage(
         "이 브라우저는 Vibration API를 지원하지 않습니다."
       );
+
       return;
     }
 
@@ -130,11 +171,13 @@ function App() {
     if (vibrationActiveRef.current) return;
 
     vibrationActiveRef.current = true;
+
     setIsVibrating(true);
 
     setNotificationMessage(
       "진동벨 작동 중입니다.\n" +
-      "3초 진동 → 1초 정지를 반복합니다."
+      "3초 진동 → 1초 정지를 반복합니다.\n" +
+      "정지 버튼을 누르면 종료됩니다."
     );
 
     runVibration();
@@ -165,10 +208,13 @@ function App() {
   useEffect(() => {
     const userAgent = navigator.userAgent;
 
+    // OS 및 브라우저 감지
     const ios =
       /iPhone|iPad|iPod/i.test(userAgent) ||
-      (navigator.platform === "MacIntel" &&
-        navigator.maxTouchPoints > 1);
+      (
+        navigator.platform === "MacIntel" &&
+        navigator.maxTouchPoints > 1
+      );
 
     const android = /Android/i.test(userAgent);
 
@@ -179,6 +225,7 @@ function App() {
     setIsAndroid(android);
     setIsSamsungBrowser(samsungBrowser);
 
+    // PWA 실행 모드 감지
     const displayMode = window.matchMedia(
       "(display-mode: standalone)"
     );
@@ -189,23 +236,27 @@ function App() {
 
     setIsStandalone(standalone);
 
+    // 현재 알림 권한 확인
     setNotificationPermission(
       getNotificationPermission()
     );
 
-    // Android 설치 이벤트
+    // Android PWA 설치 이벤트
     const handleBeforeInstallPrompt = (event) => {
       event.preventDefault();
+
       setInstallPrompt(event);
     };
 
+    // PWA 설치 완료 이벤트
     const handleAppInstalled = () => {
       setInstallPrompt(null);
       setShowIOSGuide(false);
+
       console.log("PWA 설치 완료");
     };
 
-    // PWA 실행 상태 변경
+    // PWA 실행 상태 변경 감지
     const handleDisplayModeChange = () => {
       const standalone =
         displayMode.matches ||
@@ -228,7 +279,7 @@ function App() {
     // 화면 전환 감지
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        // 백그라운드 진입 시 진동 일시 정지
+        // 백그라운드에서는 진동 일시 정지
         clearVibrationTimer();
       } else {
         refreshPermission();
@@ -240,6 +291,7 @@ function App() {
       }
     };
 
+    // 이벤트 등록
     window.addEventListener(
       "beforeinstallprompt",
       handleBeforeInstallPrompt
@@ -265,17 +317,27 @@ function App() {
         "change",
         handleDisplayModeChange
       );
-    } else {
+    } else if (displayMode.addListener) {
       displayMode.addListener(
         handleDisplayModeChange
       );
     }
 
-    // iOS 설치 안내
+    // iOS 설치 안내 자동 표시
     if (ios && !standalone) {
       setShowIOSGuide(true);
     }
 
+    console.log("브라우저 환경:", {
+      userAgent,
+      ios,
+      android,
+      samsungBrowser,
+      standalone,
+      permission: getNotificationPermission(),
+    });
+
+    // 컴포넌트 종료 시 이벤트 및 타이머 정리
     return () => {
       window.removeEventListener(
         "beforeinstallprompt",
@@ -302,17 +364,19 @@ function App() {
           "change",
           handleDisplayModeChange
         );
-      } else {
+      } else if (displayMode.removeListener) {
         displayMode.removeListener(
           handleDisplayModeChange
         );
       }
 
-      // 컴포넌트 종료 시 진동 정리
       vibrationActiveRef.current = false;
+
       clearVibrationTimer();
     };
-  }, []);
+
+    // React Hook 의존성 수정
+  }, [clearVibrationTimer, runVibration]);
 
   // ==========================================
   // Chrome 실행
@@ -330,7 +394,7 @@ function App() {
       currentUrl.search;
 
     const fallback = encodeURIComponent(
-      "https://play.google.com/store/apps/details?id=com.android.chrome"
+      CHROME_STORE_URL
     );
 
     const intentUrl =
@@ -345,14 +409,21 @@ function App() {
     window.location.href = intentUrl;
   };
 
+  // ==========================================
   // 사이트 주소 복사
+  // ==========================================
+
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(
         window.location.href
       );
 
-      alert("사이트 주소가 복사되었습니다.");
+      alert(
+        "사이트 주소가 복사되었습니다.\n" +
+        "Chrome에서 붙여넣어 주세요."
+      );
+
     } catch {
       window.prompt(
         "사이트 주소를 복사해 주세요.",
@@ -375,8 +446,10 @@ function App() {
         await installPrompt.userChoice;
 
       console.log("설치 결과:", outcome);
+
     } catch (error) {
       console.error("설치 실패:", error);
+
     } finally {
       setInstallPrompt(null);
     }
@@ -388,7 +461,9 @@ function App() {
 
   const requestNotificationPermission = async () => {
     if (!window.isSecureContext) {
-      throw new Error("HTTPS 환경이 아닙니다.");
+      throw new Error(
+        "HTTPS 환경에서만 알림을 사용할 수 있습니다."
+      );
     }
 
     if (!("Notification" in window)) {
@@ -403,16 +478,22 @@ function App() {
 
     setNotificationPermission(permission);
 
+    console.log("권한 요청 전:", permission);
+
+    // 이미 허용된 상태
     if (permission === "granted") {
       return permission;
     }
 
+    // 이미 차단된 상태
     if (permission === "denied") {
       throw new Error(
-        "알림 권한이 차단되어 있습니다."
+        "알림 권한이 차단되어 있습니다.\n" +
+        "브라우저 및 앱 알림 설정을 확인해 주세요."
       );
     }
 
+    // 권한 요청 중복 방지
     if (pendingPermissionRef.current) {
       throw new Error(
         "이전 알림 권한 요청이 아직 완료되지 않았습니다."
@@ -420,9 +501,11 @@ function App() {
     }
 
     setNotificationMessage(
-      "알림 권한 요청 중입니다."
+      "알림 권한 요청 중입니다.\n" +
+      "권한 팝업을 확인해 주세요."
     );
 
+    // 사용자 클릭 이벤트에서 권한 요청
     const permissionRequest =
       Notification.requestPermission();
 
@@ -442,6 +525,8 @@ function App() {
       clearPending
     );
 
+    // 삼성 브라우저 15초
+    // 그 외 브라우저 60초
     permission = await withTimeout(
       permissionRequest,
       isSamsungBrowser ? 15000 : 60000,
@@ -449,6 +534,8 @@ function App() {
     );
 
     setNotificationPermission(permission);
+
+    console.log("권한 요청 후:", permission);
 
     if (permission !== "granted") {
       throw new Error(
@@ -460,11 +547,12 @@ function App() {
   };
 
   // ==========================================
-  // 오류 처리
+  // 알림 오류 처리
   // ==========================================
 
   const handleNotificationError = (step, error) => {
-    const permission = getNotificationPermission();
+    const permission =
+      getNotificationPermission();
 
     setNotificationPermission(permission);
 
@@ -473,14 +561,18 @@ function App() {
       `오류: ${error.message}`,
       `알림 권한: ${permission}`,
       `Android: ${isAndroid}`,
+      `iOS: ${isIOS}`,
       `삼성 브라우저: ${isSamsungBrowser}`,
       `PWA 실행: ${isStandalone}`,
+      `HTTPS: ${window.isSecureContext}`,
     ].join("\n");
 
     setNotificationMessage(message);
 
     console.error(message);
 
+    // 삼성 브라우저 권한 요청 실패 시
+    // Chrome 전환 안내
     if (
       isAndroid &&
       isSamsungBrowser &&
@@ -506,22 +598,24 @@ function App() {
       setNotificationMessage(
         "알림 권한이 허용되었습니다."
       );
+
     } catch (error) {
       handleNotificationError(
         "알림 권한 요청",
         error
       );
+
     } finally {
       setActiveAction(null);
     }
   };
 
   // ==========================================
-  // 시스템 알림 전송 및 반복 진동
+  // 시스템 알림 및 반복 진동
   // ==========================================
 
   const handleNotification = async () => {
-    if (isNotifying) return;
+    if (isNotifying || isVibrating) return;
 
     let step = "알림 권한 요청";
 
@@ -531,14 +625,21 @@ function App() {
       // 1. 알림 권한 확인
       await requestNotificationPermission();
 
-      // 2. Service Worker 확인
-      step = "Service Worker 확인";
+      // 2. Service Worker 지원 확인
+      step = "Service Worker 지원 확인";
 
       if (!("serviceWorker" in navigator)) {
         throw new Error(
           "Service Worker를 지원하지 않습니다."
         );
       }
+
+      // 3. Service Worker 등록 확인
+      step = "Service Worker 등록 확인";
+
+      setNotificationMessage(
+        "Service Worker 확인 중..."
+      );
 
       const existing = await withTimeout(
         navigator.serviceWorker.getRegistration(),
@@ -552,14 +653,27 @@ function App() {
         );
       }
 
+      // 4. Service Worker 활성화
+      step = "Service Worker 활성화";
+
       const registration = await withTimeout(
         navigator.serviceWorker.ready,
         10000,
         "Service Worker 활성화 시간 초과"
       );
 
-      // 3. 시스템 알림
+      if (!registration.active) {
+        throw new Error(
+          "활성화된 Service Worker가 없습니다."
+        );
+      }
+
+      // 5. 시스템 알림 전송
       step = "시스템 알림 전송";
+
+      setNotificationMessage(
+        "시스템 알림 전송 중..."
+      );
 
       await withTimeout(
         registration.showNotification(
@@ -593,7 +707,7 @@ function App() {
         "알림 API 호출 성공!"
       );
 
-      // 4. Android인 경우 반복 진동 시작
+      // 6. Android 반복 진동 시작
       if (isAndroid) {
         startVibration();
       }
@@ -625,8 +739,14 @@ function App() {
           "Service Worker 조회 시간 초과"
         );
 
-        serviceWorkerStatus =
-          registration?.active?.state || "비활성화";
+        serviceWorkerStatus = registration
+          ? (
+              registration.active?.state ||
+              registration.installing?.state ||
+              registration.waiting?.state ||
+              "비활성화"
+            )
+          : "미등록";
       }
 
       const message = [
@@ -637,10 +757,13 @@ function App() {
         `삼성 브라우저: ${isSamsungBrowser}`,
         `PWA 실행: ${isStandalone}`,
         `HTTPS: ${window.isSecureContext}`,
+        "",
+        `Notification API: ${"Notification" in window}`,
         `알림 권한: ${getNotificationPermission()}`,
         `Vibration API: ${"vibrate" in navigator}`,
         `Push API: ${"PushManager" in window}`,
         `Service Worker: ${serviceWorkerStatus}`,
+        "",
         `진동벨 활성화: ${vibrationActiveRef.current}`,
         `화면 상태: ${document.visibilityState}`,
         "",
@@ -649,8 +772,12 @@ function App() {
 
       setNotificationMessage(message);
 
+      console.log(message);
+
     } catch (error) {
-      setNotificationMessage(error.message);
+      setNotificationMessage(
+        `환경 확인 실패: ${error.message}`
+      );
 
     } finally {
       setActiveAction(null);
@@ -661,8 +788,14 @@ function App() {
     <div className="app-container">
       <h1>React PWA Test</h1>
 
-      <p style={{ fontSize: "12px", opacity: 0.6 }}>
-        Notification Test v4.0
+      {/* 배포 버전 */}
+      <p
+        style={{
+          fontSize: "12px",
+          opacity: 0.6,
+        }}
+      >
+        Notification Test v4.1
       </p>
 
       {/* PWA 실행 상태 */}
@@ -694,9 +827,14 @@ function App() {
       {/* 삼성 브라우저 안내 */}
       {isAndroid && isSamsungBrowser && (
         <div className="notification-container">
-          <p style={{ color: "#f59e0b" }}>
-            삼성 브라우저에서 알림 권한 요청이
-            정상적으로 처리되지 않을 수 있습니다.
+          <strong style={{ color: "#f59e0b" }}>
+            삼성 브라우저 호환성 안내
+          </strong>
+
+          <p className="notification-description">
+            일부 삼성 브라우저 환경에서는
+            알림 권한 요청이 정상적으로 처리되지
+            않을 수 있습니다.
           </p>
 
           <button
@@ -708,9 +846,16 @@ function App() {
         </div>
       )}
 
-      {/* 알림 기능 */}
+      {/* ==================================
+          알림 기능
+          ================================== */}
+
       {(!isIOS || isStandalone) && (
         <div className="notification-container">
+          <h2 style={{ margin: "5px 0 10px" }}>
+            🔔 알림 기능
+          </h2>
+
           <div className="notification-status">
             <span>알림 권한 상태</span>
 
@@ -727,6 +872,7 @@ function App() {
             </span>
           </div>
 
+          {/* 알림 권한 요청 */}
           <button
             className="notification-button"
             onClick={handlePermissionRequest}
@@ -737,6 +883,7 @@ function App() {
               : "🔐 알림 권한 요청"}
           </button>
 
+          {/* 시스템 알림 전송 */}
           <button
             className="notification-button"
             onClick={handleNotification}
@@ -747,18 +894,25 @@ function App() {
               : "🔔 알림 보내기"}
           </button>
 
+          {/* 환경 확인 */}
           <button
             className="notification-button"
             onClick={handleEnvironmentCheck}
             disabled={isNotifying}
           >
-            🔍 브라우저 및 환경 확인
+            {activeAction === "environment"
+              ? "환경 확인 중..."
+              : "🔍 브라우저 및 환경 확인"}
           </button>
+
+          <p className="notification-description">
+            알림 권한을 허용한 후 테스트해 주세요.
+          </p>
         </div>
       )}
 
       {/* ==================================
-          Android 전용 진동벨 기능
+          Android 전용 진동벨
           ================================== */}
 
       {isAndroid && (
@@ -779,6 +933,7 @@ function App() {
             </span>
           </div>
 
+          {/* 진동 시작 */}
           <button
             className="notification-button"
             onClick={startVibration}
@@ -787,9 +942,12 @@ function App() {
               backgroundColor: "#16a34a",
             }}
           >
-            📳 진동 테스트
+            {isVibrating
+              ? "📳 진동 작동 중..."
+              : "📳 진동 테스트"}
           </button>
 
+          {/* 진동 정지 */}
           <button
             className="notification-button"
             onClick={stopVibration}
@@ -801,6 +959,7 @@ function App() {
             ⏹ 진동 정지
           </button>
 
+          {/* 진동 중 안내 */}
           {isVibrating && (
             <div
               style={{
@@ -817,17 +976,25 @@ function App() {
 
               <br />
 
-              정지 버튼을 눌러 진동벨을 종료해 주세요.
+              정지 버튼을 눌러
+              진동벨을 종료해 주세요.
             </div>
           )}
 
           <p className="notification-description">
             3초 진동 → 1초 정지 → 반복
           </p>
+
+          <p className="notification-description">
+            화면을 켜 둔 상태에서 작동합니다.
+          </p>
         </div>
       )}
 
-      {/* 실행 결과 */}
+      {/* ==================================
+          실행 결과 및 디버그 메시지
+          ================================== */}
+
       {notificationMessage && (
         <div
           className="notification-container"
@@ -844,7 +1011,7 @@ function App() {
         </div>
       )}
 
-      {/* Android 설치 버튼 */}
+      {/* Android PWA 설치 */}
       {!isStandalone &&
         !isIOS &&
         installPrompt && (
@@ -866,7 +1033,10 @@ function App() {
         </button>
       )}
 
-      {/* Chrome 이용 안내 */}
+      {/* ==================================
+          Chrome 이용 안내
+          ================================== */}
+
       {showChromeGuide && (
         <div
           className="ios-overlay"
@@ -881,6 +1051,16 @@ function App() {
           >
             <div className="sheet-handle" />
 
+            <div
+              style={{
+                fontSize: "52px",
+                marginBottom: "16px",
+                textAlign: "center",
+              }}
+            >
+              🌐
+            </div>
+
             <h2
               className="sheet-title"
               id="chrome-guide-title"
@@ -890,7 +1070,8 @@ function App() {
 
             <p className="sheet-description">
               삼성 브라우저에서 알림이 정상적으로
-              작동하지 않는 경우 Chrome을 이용해 주세요.
+              작동하지 않는 경우 Chrome을
+              이용해 주세요.
             </p>
 
             <button
@@ -905,7 +1086,7 @@ function App() {
               style={{ marginTop: "10px" }}
               onClick={() => {
                 window.location.href =
-                  "https://play.google.com/store/apps/details?id=com.android.chrome";
+                  CHROME_STORE_URL;
               }}
             >
               Chrome 설치하기
@@ -916,21 +1097,28 @@ function App() {
               style={{ marginTop: "10px" }}
               onClick={handleCopyUrl}
             >
-              사이트 주소 복사
+              📋 사이트 주소 복사
             </button>
+
+            <p className="install-notice">
+              Chrome이 자동으로 열리지 않는다면
+              사이트 주소를 복사하여 직접 접속해 주세요.
+            </p>
 
             <button
               className="close-button"
-              style={{ marginTop: "10px" }}
               onClick={() => setShowChromeGuide(false)}
             >
-              닫기
+              현재 브라우저 계속 사용하기
             </button>
           </div>
         </div>
       )}
 
-      {/* iOS 설치 안내 */}
+      {/* ==================================
+          iOS 설치 안내 팝업
+          ================================== */}
+
       {isIOS && showIOSGuide && !isStandalone && (
         <div
           className="ios-overlay"
@@ -959,40 +1147,112 @@ function App() {
             </h2>
 
             <p className="sheet-description">
-              홈 화면에 추가하면 앱처럼 사용할 수 있습니다.
+              홈 화면에 추가하면 별도의 앱 다운로드 없이
+              편리하게 서비스를 이용할 수 있어요.
             </p>
 
             <div className="install-steps">
+
+              {/* STEP 1 */}
               <div className="install-step">
                 <span className="step-number">1</span>
+
                 <div className="step-content">
                   <strong>공유 버튼 누르기</strong>
+
                   <small>
-                    Safari 공유 버튼을 눌러주세요.
+                    Safari 브라우저의 공유 버튼을
+                    눌러주세요.
                   </small>
                 </div>
+
+                <svg
+                  className="step-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 16V2" />
+                  <path d="M7 7l5-5 5 5" />
+                  <path d="M7 10H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2" />
+                </svg>
               </div>
 
+              {/* STEP 2 */}
               <div className="install-step">
                 <span className="step-number">2</span>
+
                 <div className="step-content">
                   <strong>홈 화면에 추가</strong>
+
                   <small>
-                    공유 메뉴에서 선택해 주세요.
+                    공유 메뉴에서 해당 항목을
+                    선택해 주세요.
                   </small>
                 </div>
+
+                <svg
+                  className="step-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="3"
+                    y="3"
+                    width="18"
+                    height="18"
+                    rx="4"
+                  />
+
+                  <path d="M12 7v10M7 12h10" />
+                </svg>
               </div>
 
+              {/* STEP 3 */}
               <div className="install-step">
                 <span className="step-number">3</span>
+
                 <div className="step-content">
                   <strong>추가 버튼 누르기</strong>
+
                   <small>
-                    웹 앱으로 열기 옵션이 있다면 활성화하세요.
+                    웹 앱으로 열기 옵션이 있다면
+                    활성화하세요.
                   </small>
                 </div>
+
+                <svg
+                  className="step-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12l4 4L19 6" />
+                </svg>
               </div>
             </div>
+
+            <p className="install-notice">
+              Safari 브라우저의 공유 버튼을 눌러주세요.
+
+              <br />
+
+              공유 버튼이 보이지 않으면
+              더 보기 메뉴를 확인해 주세요.
+            </p>
 
             <button
               className="close-button"
